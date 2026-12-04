@@ -1,0 +1,46 @@
+name: Mirror dei soli JSON pubblici
+on:
+  push:
+    branches: [main]
+    paths:
+      - mirror.py
+      - .github/workflows/mirror.yml
+  workflow_dispatch:
+  schedule:
+    - cron: '3,8,13,18,23,28,33,38 9,16,23 * * 1-5'
+      timezone: Europe/Rome
+permissions:
+  contents: read
+concurrency:
+  group: public-json-mirror
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verifica filtro pubblico
+        run: python -m unittest discover -s tests -v
+      - name: Leggi e filtra i soli endpoint pubblici
+        run: python mirror.py
+      - name: Salva atomicamente i JSON modificati
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          for file in europe.json usa.json quant.json latest.json; do
+            if [ -f "$file" ]; then git add -- "$file"; fi
+          done
+          if git diff --cached --quiet; then
+            echo 'Nessun nuovo snapshot; nessun commit.'
+            exit 0
+          fi
+          git commit -m 'Aggiorna snapshot pubblici filtrati'
+          git push origin HEAD:main
+
