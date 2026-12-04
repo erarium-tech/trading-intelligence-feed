@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - mirror.py
+      - build_pages.py
       - .github/workflows/mirror.yml
   workflow_dispatch:
   schedule:
@@ -43,4 +44,27 @@ jobs:
           fi
           git commit -m 'Aggiorna snapshot pubblici filtrati'
           git push origin HEAD:main
+      - name: Prepara i soli file pubblici per Pages
+        run: python build_pages.py
+      - name: Carica il pacchetto Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: .pages
+  pages:
+    needs: mirror
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configura GitHub Pages
+        uses: actions/configure-pages@v5
+      - name: Pubblica il pacchetto nello stesso workflow
+        id: deployment
+        uses: actions/deploy-pages@v4
 

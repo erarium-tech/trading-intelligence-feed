@@ -3,10 +3,12 @@ import copy
 import json
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
-from mirror import Rejected, collect, serial, validate
+from mirror import Rejected, collect, main, serial, validate
+from build_pages import PUBLIC_FILES, build
 
 NOW = datetime(2026, 12, 5, 1, 0, tzinfo=timezone.utc)
 TEST_ROOT = Path(__file__).resolve().parent
@@ -177,6 +179,57 @@ class MirrorTests(unittest.TestCase):
             _, errors = collect(folder, changed_same_time, NOW)
             self.assertIn("quant", errors)
             self.assertEqual(json.loads(target.read_text("utf-8")), prior)
+
+    def test_validation_clock_is_captured_after_the_http_response(self):
+        after = NOW + timedelta(seconds=1)
+        finished = [False]
+        def getter(path):
+            payload = synthetic({"europe": "EUROPE", "usa": "USA", "quant": "QUANT"}[path])
+            finished[0] = True
+            payload["served_at"] = after.isoformat()
+            return payload
+        with tempfile.TemporaryDirectory(dir=TEST_ROOT) as folder:
+            with patch("mirror.datetime", wraps=datetime) as clock:
+                clock.now.side_effect = lambda tz: after if finished[0] else NOW
+                changed, errors = collect(folder, getter)
+            self.assertEqual(errors, [])
+            self.assertEqual(len(changed), 4)
+
+    def test_all_origins_failed_is_failure_even_when_cache_exists(self):
+        getter = lambda path: synthetic({"europe": "EUROPE", "usa": "USA", "quant": "QUANT"}[path])
+        def unavailable(path):
+            raise Rejected("origin_http_503")
+        with tempfile.TemporaryDirectory(dir=TEST_ROOT) as folder:
+            collect(folder, getter, NOW)
+            before = (Path(folder) / "quant.json").read_text("utf-8")
+            with self.assertRaisesRegex(Rejected, "all_origins_failed"):
+                main(folder, unavailable, NOW)
+            self.assertEqual((Path(folder) / "quant.json").read_text("utf-8"), before)
+
+    def test_pages_package_contains_only_validated_json_and_plain_html(self):
+        getter = lambda path: synthetic({"europe": "EUROPE", "usa": "USA", "quant": "QUANT"}[path])
+        with tempfile.TemporaryDirectory(dir=TEST_ROOT) as folder:
+            root = Path(folder)
+            collect(root, getter, NOW)
+            (root / "private-report.txt").write_text("synthetic excluded content", "utf-8")
+            destination = build(root, now=NOW)
+            self.assertEqual({p.name for p in destination.iterdir()}, PUBLIC_FILES)
+            index = (destination / "index.html").read_text("utf-8")
+            self.assertNotIn("<script", index.lower())
+            self.assertIn('href="quant.json"', index)
+            self.assertEqual(json.loads((destination / "quant.json").read_text("utf-8")),
+                             validate(synthetic(), "QUANT", NOW))
+
+    def test_pages_package_rejects_extra_files_in_destination(self):
+        getter = lambda path: synthetic({"europe": "EUROPE", "usa": "USA", "quant": "QUANT"}[path])
+        with tempfile.TemporaryDirectory(dir=TEST_ROOT) as folder:
+            root = Path(folder)
+            collect(root, getter, NOW)
+            destination = root / ".pages"
+            destination.mkdir()
+            (destination / "unexpected.txt").write_text("synthetic", "utf-8")
+            with self.assertRaisesRegex(Rejected, "unexpected_pages_content"):
+                build(root, now=NOW)
 
 
 if __name__ == "__main__":

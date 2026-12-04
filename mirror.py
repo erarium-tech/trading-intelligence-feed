@@ -202,7 +202,7 @@ def serial(value):
 
 def collect(folder, getter=fetch, now=None):
     """One attempt per endpoint; failed modules leave prior static files intact."""
-    now = now or datetime.now(timezone.utc)
+    fixed_now = now
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     snapshots = {}
@@ -211,16 +211,20 @@ def collect(folder, getter=fetch, now=None):
         prior = None
         target = folder / (path + ".json")
         if target.exists():
-            prior = validate(json.loads(target.read_text("utf-8")), session, now)
+            prior = validate(json.loads(target.read_text("utf-8")), session, fixed_now)
             snapshots[path] = prior
         try:
-            payload = validate(getter(path), session, now)
+            received = getter(path)
+            # A server timestamps its response after the request begins. Capture
+            # the validation clock after receiving it; explicit test clocks stay fixed.
+            received_now = fixed_now or datetime.now(timezone.utc)
+            payload = validate(received, session, received_now)
             require(prior is None or instant(payload["generated_at"]) >= instant(prior["generated_at"]),
                     "origin_regressed")
             if prior is not None and payload["generated_at"] == prior["generated_at"]:
                 require(payload == prior, "same_timestamp_changed_payload")
             snapshots[path] = payload
-            age = int((now - instant(payload["generated_at"])).total_seconds())
+            age = int((received_now - instant(payload["generated_at"])).total_seconds())
             print(f"{session}: validated public schema; source_age_seconds={age}; "
                   + ("historical_context_only" if age > 1800 else "consumer_freshness_check_required"))
         except Rejected as exc:
@@ -246,11 +250,18 @@ def collect(folder, getter=fetch, now=None):
     return changed, errors
 
 
+def main(folder=None, getter=fetch, now=None):
+    changed, errors = collect(folder or Path(__file__).parent, getter, now)
+    if len(errors) == len(ROUTES):
+        raise Rejected("all_origins_failed")
+    if errors:
+        print("Partial mirror: " + ", ".join(errors))
+    return changed, errors
+
+
 if __name__ == "__main__":
     try:
-        changed, errors = collect(Path(__file__).parent)
-        if errors:
-            print("Partial mirror: " + ", ".join(errors))
+        main()
     except (Rejected, OSError, json.JSONDecodeError) as exc:
         print("Mirror failed: " + (str(exc) if isinstance(exc, Rejected) else type(exc).__name__))
         raise SystemExit(1) from None
