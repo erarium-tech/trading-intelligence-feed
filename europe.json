@@ -8,14 +8,14 @@
     "options_contracts": 0,
     "series_calculable": 0
   },
-  "generated_at": "2026-12-09T10:07:14.531Z",
-  "last_expected_session": "2026-12-08",
+  "generated_at": "2026-12-09T18:37:04.069Z",
+  "last_expected_session": "2026-12-09",
   "options": [],
   "orders_allowed": false,
   "records": [],
   "schema_version": "1.0",
   "session": "EUROPE",
   "source_run_attempt": 1,
-  "source_run_id": "48277712149",
+  "source_run_id": "48375512732",
   "status": "research_only"
 }
